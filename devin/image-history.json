@@ -1,0 +1,12 @@
+{
+  "enabled": false,
+  "local_file_access": true,
+  "models": [
+    "swe-2"
+  ],
+  "keep_last": 2,
+  "cache_dir": "",
+  "cache_max_bytes": 1073741824,
+  "cache_gc_min_age_days": 7,
+  "cache_gc_target_ratio": 0.8
+}

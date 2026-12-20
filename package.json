@@ -1,12 +1,21 @@
 {
   "name": "yangmao-magpie-image-slim",
-  "version": "0.1.4",
-  "description": "Keep image-heavy Codex and DeepSeek Harness chats usable with Magpie previews, request budgets, and optional local image caching. Maintained by Yangmao.",
+  "version": "0.2.0",
+  "description": "Keep image-heavy Codex, DeepSeek Harness, and Devin chats usable with Magpie previews, request budgets, and optional local image caching. Maintained by Yangmao.",
   "type": "module",
+  "main": "./devin/index.mjs",
+  "exports": "./devin/index.mjs",
+  "scripts": {
+    "test": "node --test devin/image-history.test.mjs test/package.test.mjs"
+  },
   "files": [
     "image-slim.middleware.js",
     "image-preview.hooks.mjs",
     "image-preview.py",
+    "devin/index.mjs",
+    "devin/image-history.mjs",
+    "devin/image-history.json",
+    "devin/LICENSE",
     "README.md",
     "README.en.md",
     "assets"
@@ -21,14 +30,16 @@
     "magpie-plugin",
     "magpie",
     "codex",
+    "devin",
+    "windsurf",
     "image-history",
     "context-window"
   ],
   "magpie": {
     "name": "Yangmao · Image Slim",
     "summary": {
-      "zh": "为 Codex 和 DeepSeek Harness 保留旧图预览，控制请求体积。支持本地缓存原图，由羊毛团维护。",
-      "en": "Keep image previews in Codex and DeepSeek Harness chats, bound request size, and optionally cache originals locally. Maintained by Yangmao."
+      "zh": "为 Codex、DeepSeek Harness 和 Devin 保留旧图预览或本地缓存，控制请求体积，同时提供 Devin 接入。由羊毛团维护。",
+      "en": "Keep image previews or local image history for Codex, DeepSeek Harness, and Devin, bound request size, and serve Devin. Maintained by Yangmao."
     },
     "icon": "https://raw.githubusercontent.com/PigeonAI-Yang/yangmao-magpie-image-slim/main/assets/yangmao-symbol.png",
     "middleware": "./image-slim.middleware.js",
