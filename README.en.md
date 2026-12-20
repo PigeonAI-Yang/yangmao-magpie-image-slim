@@ -29,13 +29,18 @@ In a long chat, every screenshot, reference image, and generated picture stays i
 
 You do not have to delete chat history or start a new conversation.
 
-## Supported tools
+## Per-provider budgets
 
-| Tool | What happens |
-| --- | --- |
-| **Codex** | Current-turn reference images and tool images keep their originals when possible. Large images from the last 5 turns become previews, and older images become text notes. Cross-chat dispatches count as a new turn. |
-| **DeepSeek Harness** | Chat Completions and Responses image requests sent through Magpie are slimmed too, with a separate 8 MB budget by default. |
-| **Devin** | This plugin also serves Devin (sign-in, model list, usage, and chat forwarding) and stores old images in a local cache. The current batch and the newest 2 images stay in the request. |
+Budgets belong to the **provider**, not to an agent. Codex, DeepSeek Harness, or any other agent gets the same budget when it is routed to the same provider.
+
+| Provider | Default budget | Notes |
+| --- | --- | --- |
+| `openai` / `codex` | 70 MB | OpenAI and ChatGPT subscription routes |
+| `devin` | 10 MiB | Devin's server only accepts uploads up to 10 MiB |
+
+Keys in `provider_budgets` can be provider ids shown by `magpie providers` (such as `openai`, `codex`, `devin`) or the origin host the request is sent to (such as `api.openai.com`, `chatgpt.com`). `default` covers providers not listed; `0` means no limit.
+
+Magpie's plugin host also reads a complete hook reply as one line with a 32 MiB limit, so requests rewritten by the async hook are capped at 30 MB. Lower provider budgets (such as Devin's 10 MiB) are enforced again by `onProvider` once routing has chosen the provider.
 
 ## Install
 
@@ -50,21 +55,37 @@ magpie plugin add github:PigeonAI-Yang/yangmao-magpie-image-slim
 - If the standalone Windows Magpie did not add `magpie` to PATH, run the same subcommand with the full path to the Magpie executable.
 - You can also look for **Yangmao · Image Slim** in Magpie's **Plugins → Discover → Unofficial**.
 
-After installing, open the plugin options and set `gatewayTimeoutMs` to `15000` to give large batches more time. The default model rules are `codex/*`, `gpt-*`, and `chatgpt-*`. If an old config only has `codex/*`, change it to `["codex/*", "gpt-*", "chatgpt-*"]`.
+After installing, open the plugin options and set `gatewayTimeoutMs` to `15000` to give large batches more time. Default budgets are set per provider: `openai` / `codex` 70 MB, `devin` 10 MiB. Other providers have no limit by default; add them to `provider_budgets` if needed.
 
 ## How to use
 
-Keep chatting as usual. The default request budget is **70 MB**, and images are processed when a request reaches **12 MiB**. Native Codex routes and cross-chat dispatches target **30 MB**.
+Keep chatting as usual. Images are processed when a request reaches **12 MiB**; the default budgets are `openai` / `codex` 70 MB and `devin` 10 MiB. Requests rewritten by the async hook are capped at 30 MB, and lower provider budgets are enforced by `onProvider` after routing.
 
 Common options (set them in Magpie's plugin options):
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `request_budget_bytes` | `70000000` | Request JSON budget in bytes |
+| `provider_budgets` | `{"openai": 70000000, "codex": 70000000, "devin": 10485760}` | Request body budget in bytes, per provider |
 | `trigger_bytes` | `12582912` | Start processing images when a request is larger than this |
 | `preview_turns` | `5` | Keep previews for old images from the last few turns |
 | `python_path` | `python` | Full path to Python if it is not found |
 | `gatewayTimeoutMs` | `15000` | Time limit for processing a large batch of images |
+
+Example `provider_budgets`:
+
+```json
+{
+  "provider_budgets": {
+    "openai": 70000000,
+    "codex": 70000000,
+    "devin": 10485760,
+    "api.openai.com": 70000000,
+    "default": 0
+  }
+}
+```
+
+Keys can be a provider id or an origin host; `0` means that provider has no budget.
 
 ### Recover original images (optional)
 
@@ -92,6 +113,8 @@ The former `yangmao-magpie-devin-image-history` plugin is now part of this plugi
 - Older images go into a local cache, with a short path note left in the request.
 - When the cache fills, old cached files from more than 7 days ago that this request does not use are removed first. If space is still short, older images that fit in the request keep being sent.
 - When a request would exceed Devin's 10 MiB wire limit, uncached old images become text notes; current images stay full resolution.
+
+Devin's 10 MiB is also listed in `provider_budgets.devin`; the Devin provider plugin keeps its own `WIRE_LIMIT` guard as well.
 
 If you already installed the separate Devin plugin, switch in three steps:
 
@@ -134,6 +157,13 @@ If the old plugin already has a configured `image-history.json`, copy it to `dev
 **How do I turn the plugin off?** Run `magpie plugin off yangmao-magpie-image-slim`.
 
 ## Release notes
+
+**[v0.3.0](https://github.com/PigeonAI-Yang/yangmao-magpie-image-slim/releases/tag/v0.3.0) · Per-provider budgets**
+
+- Budgets are no longer split by agents such as Codex or DeepSeek Harness. `provider_budgets` sets them per provider: `openai` / `codex` 70 MB, `devin` 10 MiB by default, with optional origin-host matching.
+- New gateway middleware `onProvider` enforces the budget of the provider actually tried after routing. `request_budget_bytes`, `dsh_budget_bytes`, `models`, and agent special cases are removed.
+- Image previews and archiving still run in the async hook; Magpie's 32 MiB single-line limit keeps the 30 MB cap.
+- Upgrade note: `request_budget_bytes` and `dsh_budget_bytes` are no longer used. Switch to `provider_budgets`.
 
 **[v0.2.0](https://github.com/PigeonAI-Yang/yangmao-magpie-image-slim/releases/tag/v0.2.0) · Devin image history integrated**
 
