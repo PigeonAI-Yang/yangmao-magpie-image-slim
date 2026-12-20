@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url"
 import { _internal } from "./image-slim.middleware.js"
 
-const { collect, currentImages, dshImageRoute, matches, options, placeholder, requestBytes, turnStart, matchesAudio, audioToOmit, audioPlaceholder } = _internal
+const { collect, currentImages, options, placeholder, requestBytes, turnStart, audioToOmit, audioPlaceholder } = _internal
 const worker = fileURLToPath(new URL("./image-preview.py", import.meta.url))
 const MAX_PREVIEW_BYTES = 128_000
 const FORWARDING_MARGIN = 256_000
@@ -49,14 +49,13 @@ async function prepareImages(images, archive, ctx) {
 
 export async function onRequest(body, ctx) {
   const policy = options(ctx.options)
-  const dsh = dshImageRoute(ctx)
-  if (ctx.protocol !== "responses" && !dsh) return
-  const requestBudget = dsh ? policy.dsh_budget_bytes : policy.request_budget_bytes
-  const imageRoute = requestBudget && (dsh || matches(ctx, policy))
-  if (!imageRoute && !matchesAudio(ctx, policy)) return
+  const budgets = Object.values(policy.provider_budgets).filter((n) => n > 0)
+  if (!budgets.length) return
+  if (ctx.protocol !== "responses" && ctx.protocol !== "chat") return
+  const target = Math.min(HOOK_BODY_BUDGET, Math.max(...budgets))
   const archive = ["local", "magpie-key"].includes(ctx.origin) ? ctx.options.archive_path ?? "" : ""
   const legacyRestore = restoreCommand(ctx, archive, "IMAGE_SHA256")
-  const hasLegacyPath = legacyRestore && mentionsArchive(body.input, archive)
+  const hasLegacyPath = ctx.protocol === "responses" && legacyRestore && mentionsArchive(body.input, archive)
   if (hasLegacyPath) {
     const instruction = `To open previous Magpie cached media, try the cached file first. If it is missing, run this local PowerShell command with IMAGE_SHA256 replaced by the 64 hexadecimal characters in the cached filename, without its extension: ${legacyRestore} . Open images with view_image. For audio, use any existing transcript or an authorized transcription tool that returns text.`
     if (typeof body.instructions === "string") body.instructions += "\n\n" + instruction
@@ -91,18 +90,15 @@ export async function onRequest(body, ctx) {
   if (policy.log && audio.length) console.log(`image-slim audio: ${before} -> ${afterAudio} bytes, ${audio.length} audio items replaced with references`)
   const changed = hasLegacyPath || audio.length > 0
   const currentStart = turnStart(found.turns, 1)
-  const dispatched = currentStart >= 0 && found.latestDispatch === currentStart
-  const nativeCodex = ctx.agent === "codex" && ctx.path === "/backend-api/codex/responses" &&
-    typeof ctx.model === "string" && !ctx.model.includes("/")
-  let budget = Math.max(Math.floor(requestBudget * 0.95), requestBudget - FORWARDING_MARGIN)
   // The plugin host reads a complete hook reply as one line, with a 32 MiB limit.
-  if (dispatched || dsh || nativeCodex) budget = Math.min(budget, HOOK_BODY_BUDGET)
-  if (!imageRoute || !found.images.length || (!dsh && !dispatched && afterAudio < Math.min(policy.trigger_bytes, budget))) return changed ? body : undefined
+  let budget = Math.max(Math.floor(target * 0.95), target - FORWARDING_MARGIN)
+  budget = Math.min(budget, HOOK_BODY_BUDGET)
+  if (!found.images.length || afterAudio < Math.min(policy.trigger_bytes, budget)) return changed ? body : undefined
   const previousTurns = Number.isSafeInteger(ctx.options.preview_turns) ? Math.max(0, ctx.options.preview_turns) : 5
   const historyStart = turnStart(found.turns, 1 + previousTurns)
   if (currentStart < 0) return changed ? body : undefined
 
-  const originals = currentImages(found, dsh)
+  const originals = currentImages(found)
   const current = [...originals]
   const historical = found.images.filter((image) => !originals.has(image))
   const prepared = historical.map((image) => ({
@@ -121,7 +117,7 @@ export async function onRequest(body, ctx) {
   function originalInstruction(image) {
     const path = reference(image)
     const command = restoreCommand(ctx, archive, encoded.get(image)?.sha256)
-    const open = path ? `Use ${dsh ? "your image-reading tool" : "view_image"} to reopen the original at ${JSON.stringify(path)}.` : ""
+    const open = path ? `Use your image-reading tool to reopen the original at ${JSON.stringify(path)}.` : ""
     if (command) {
       const condition = path ? "If that file is missing or cannot be opened, run" : "To recover the original, run"
       return `${open ? open + " " : ""}${condition} this PowerShell command: ${command} . Then use view_image on the returned path. Ask for reattachment only if the local recovery fails.`
@@ -177,7 +173,7 @@ export async function onRequest(body, ctx) {
   const kept = historical.length - omitted.size
   const stored = [...encoded.values()].filter((entry) => entry?.path).length
   if (policy.log && (omitted.size || previews.size)) {
-    console.log(`image-preview: ${before} -> ${after} bytes, ${kept} historical images kept (${previews.size - currentPreviews} previews), ${omitted.size} omitted, ${current.length - currentPreviews}/${current.length} current originals, ${stored} original references${dsh ? ", DeepSeek Harness" : dispatched ? ", Codex dispatch" : ""}`)
+    console.log(`image-preview: ${before} -> ${after} bytes, ${kept} historical images kept (${previews.size - currentPreviews} previews), ${omitted.size} omitted, ${current.length - currentPreviews}/${current.length} current originals, ${stored} original references`)
   }
   ctx.report?.("image-preview", after)
   if (omitted.size || previews.size || changed) return body

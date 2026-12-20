@@ -6,11 +6,11 @@
 // per request even when the turn is pure text. See openai/codex#35732,
 // #46761, #45971 and #33760.
 //
-// This middleware runs in magpie's gateway, before routing, on what the agent
-// sends. It keeps the newest images and swaps the older ones for a short text
-// placeholder, so the bytes never leave the machine. A placeholder names the
-// local file the image came from — the tool call that produced it is still in
-// the request — so the agent can read it back with view_image when it really
+// This middleware runs in magpie's gateway. onRequest (before routing) swaps
+// old images for a short text placeholder; onProvider (after routing, once per
+// provider tried) enforces that provider's request budget. A placeholder names
+// the local file the image came from — the tool call that produced it is still
+// in the request — so the agent can read it back with view_image when it really
 // needs to look again.
 //
 // A middleware may import only files beside it, so this is plain JavaScript:
@@ -21,56 +21,27 @@
 //   keep_last_turns    0      how many finished turns keep all their images
 //   keep_current_turn  true   never touch images from the turn being sent
 //   min_bytes          8192   leave images smaller than this alone
-//   trigger_bytes      0      start slimming at this total inline image size
-//   agents             ["codex"]  only these agents ([] = every agent)
-//   models             []     only these models ([] = every model)
+//   trigger_bytes      12582912  start slimming at this total inline image size
+//   provider_budgets   { openai: 70000000, codex: 70000000, devin: 10485760 }
+//                      bytes allowed per provider id (or origin host); a
+//                      "default" key covers providers not listed, 0 = no limit
 //   tools              []     only these tools' results ([] = every tool)
 //   attachments        true   also slim images the user pasted or attached
 //   placeholder        ""     your own text; "" uses the built-in wording
 //   log                true   write what was saved to magpie's log
 
-// Codex is the agent this was written for: it is the one that resends a whole
-// transcript on every turn. magpie names the caller after the program it sees,
-// so a Codex session run by another app arrives under that app's name and is
-// left alone until you add it here yourself.
-const DEFAULT_AGENTS = ["codex"]
-const DEFAULT_MODELS = ["codex/*", "gpt-*", "chatgpt-*"]
+// Budgets belong to the provider that receives the request, not to the agent
+// that sent it: any agent routed to these providers gets the same limit.
+const DEFAULT_PROVIDER_BUDGETS = { openai: 70000000, codex: 70000000, devin: 10485760 }
 
 // onRequest is called with the body the agent sent, before magpie routes it.
-// Return the body to send a changed one, undefined to send it as it came.
+// It handles audio and generic keep/trigger slimming. Provider budgets are
+// enforced later, in onProvider, once the gateway has chosen the provider.
 export function onRequest(body, ctx) {
   const o = options(ctx.options)
-  const dsh = dshImageRoute(ctx)
-  if (ctx.protocol !== "responses" && !dsh) return
-  const imageRoute = dsh ? o.dsh_budget_bytes > 0 : matches(ctx, o)
-  if (!imageRoute && !matchesAudio(ctx, o)) return
-
   const found = collect(body, ctx.protocol)
   const audio = audioToOmit(found, ctx, o)
   for (const clip of audio) clip.set(audioPlaceholder())
-  if (!imageRoute) return audio.length ? body : undefined
-  const budget = dsh ? o.dsh_budget_bytes : o.request_budget_bytes
-  if (dsh && !found?.images.length) return audio.length ? body : undefined
-  if (budget) {
-    const retainedAudio = audio.length ? collect(body, ctx.protocol)?.audio ?? [] : found?.audio ?? []
-    const bytes = requestBytes(body, [...(found?.images ?? []), ...retainedAudio])
-    if (bytes <= budget) return audio.length ? body : undefined
-    const current = currentImages(found, dsh)
-    let removed = 0
-    for (const image of found?.images ?? []) {
-      if (current.has(image)) continue
-      image.set(placeholder(o, image))
-      removed++
-    }
-    const remaining = collect(body, ctx.protocol)
-    const after = requestBytes(body, [...(remaining?.images ?? []), ...(remaining?.audio ?? [])])
-    if (after > budget) {
-      ctx.reject(413, `This ${dsh ? "DeepSeek Harness" : "Codex"} request exceeds the request budget after trimming history. Send smaller attachments or compact the text context.`)
-      return
-    }
-    if (o.log) console.log(`image-slim budget fallback: ${bytes} -> ${after} bytes, ${removed} historical images replaced with text`)
-    return body
-  }
   if (!found || !found.images.length) return audio.length ? body : undefined
 
   const before = found.images.reduce((n, img) => n + img.bytes, 0)
@@ -89,37 +60,66 @@ export function onRequest(body, ctx) {
     after -= img.bytes
   }
   if (!slimmed) return audio.length ? body : undefined
-  if (o.log) console.log(`image-slim: [${ctx.agent}] ${slimmed} image(s) left out, ${mb(before)} MB of images -> ${mb(after)} MB (${found.images.length - slimmed} kept)`)
+  if (o.log) console.log(`image-slim: ${slimmed} image(s) left out, ${mb(before)} MB of images -> ${mb(after)} MB (${found.images.length - slimmed} kept)`)
   return body
 }
 
-function matches(ctx, o) {
-  if (o.agents.length && !o.agents.includes(ctx.agent)) return false
-  if (!o.models.length) return true
-  if (typeof ctx.model !== "string") return false
-  return o.models.some((rule) => {
-    if (!rule.endsWith("*")) return rule === ctx.model
-    const name = rule.includes("/") ? ctx.model : ctx.model.slice(ctx.model.lastIndexOf("/") + 1)
-    return name.startsWith(rule.slice(0, -1))
-  })
+// onProvider is called after routing, once for each provider the gateway tries
+// the request on, with ctx.provider = { id, name, account, model, origin }.
+// When the request is over that provider's budget, replace historical images
+// with text placeholders. Current-turn images are kept.
+export function onProvider(body, ctx) {
+  const o = options(ctx.options)
+  const budget = providerBudget(o.provider_budgets, ctx.provider)
+  if (!budget) return
+  const found = collect(body, ctx.protocol)
+  if (!found || !found.images.length) return
+  const before = requestBytes(body, found.images)
+  if (before <= budget) return
+  const current = currentImages(found)
+  let removed = 0
+  for (const image of found.images) {
+    if (current.has(image)) continue
+    image.set(placeholder(o, image))
+    removed++
+  }
+  if (!removed) return
+  const after = requestBytes(body, collect(body, ctx.protocol)?.images ?? [])
+  if (o.log) console.log(`image-slim provider budget [${ctx.provider?.id ?? "?"}]: ${before} -> ${after} bytes, ${removed} historical images replaced with text`)
+  return body
 }
 
-function dshImageRoute(ctx) {
-  return ctx.agent === "dsh" && (ctx.protocol === "responses" || ctx.path === "/v1/chat/completions")
+function originHost(origin) {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/:?#]+)/i.exec(String(origin || ""))
+  return m ? m[1].toLowerCase() : ""
+}
+
+function providerBudget(budgets, provider) {
+  if (!budgets || !provider) return 0
+  const has = (key) => Object.prototype.hasOwnProperty.call(budgets, key)
+  const id = typeof provider.id === "string" ? provider.id.toLowerCase() : ""
+  if (id && has(id)) return budgets[id]
+  const origin = typeof provider.origin === "string" ? provider.origin.toLowerCase().replace(/\/+$/, "") : ""
+  if (origin && has(origin)) return budgets[origin]
+  const host = originHost(origin)
+  if (host && has(host)) return budgets[host]
+  return has("default") ? budgets.default : 0
 }
 
 function requestBytes(body, media) {
+  const replaced = []
   let urls = 0
   for (const item of media) {
-    if (!item.dataUrl) continue
+    if (!item.dataUrl || typeof item.replaceUrl !== "function") continue
     urls += item.bytes
     item.replaceUrl("")
+    replaced.push(item)
   }
   let json
   try {
     json = JSON.stringify(body)
   } finally {
-    for (const item of media) if (item.dataUrl) item.replaceUrl(item.dataUrl)
+    for (const item of replaced) item.replaceUrl(item.dataUrl)
   }
   let bytes = json.length + urls
   const nonAscii = /[^\u0000-\u007f]/gu
@@ -131,8 +131,7 @@ function requestBytes(body, media) {
 }
 
 function matchesAudio(ctx, policy) {
-  return ctx.protocol === "responses" && !policy.keep_audio && (matches(ctx, policy) ||
-    (ctx.model === "gpt-6.2-sol" && matches({ ...ctx, model: "codex/gpt-6.2-sol" }, policy)))
+  return ctx.protocol === "responses" && !policy.keep_audio
 }
 
 function audioToOmit(found, ctx, policy) {
@@ -178,14 +177,10 @@ function turnStart(turns, n) {
   return turns[Math.max(0, turns.length - n)]
 }
 
-function currentImages(found, dsh = false) {
+function currentImages(found) {
   if (!found) return new Set()
   const start = turnStart(found.turns, 1)
   const current = found.images.filter((image) => start >= 0 && image.index >= start)
-  if (dsh) {
-    const latestTool = current.findLast((image) => image.kind === "tool")?.index
-    return new Set(current.filter((image) => image.kind === "attachment" || image.index === latestTool))
-  }
   if (found.latestDispatch !== start) return new Set(current)
 
   // Keep all images from the latest generation and the latest reference read.
@@ -207,18 +202,23 @@ function options(raw) {
   const o = raw && typeof raw === "object" ? raw : {}
   const num = (v, d) => (typeof v === "number" && isFinite(v) && v >= 0 ? Math.floor(v) : d)
   const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : [])
+  const budgetMap = (value) => {
+    const out = {}
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [key, bytes] of Object.entries(value)) {
+        if (typeof bytes === "number" && isFinite(bytes) && bytes >= 0) out[String(key).toLowerCase()] = Math.floor(bytes)
+      }
+    }
+    return out
+  }
   return {
     keep_last: num(o.keep_last, 2),
     keep_last_turns: num(o.keep_last_turns, 0),
     keep_current_turn: o.keep_current_turn !== false,
     min_bytes: num(o.min_bytes, 8192),
     trigger_bytes: num(o.trigger_bytes, 12582912),
-    request_budget_bytes: num(o.request_budget_bytes, 70000000),
-    dsh_budget_bytes: num(o.dsh_budget_bytes, 8000000),
+    provider_budgets: "provider_budgets" in o ? budgetMap(o.provider_budgets) : { ...DEFAULT_PROVIDER_BUDGETS },
     keep_audio: o.keep_audio === true,
-    // An explicit [] means every agent; leaving the option out means Codex.
-    agents: "agents" in o ? list(o.agents) : DEFAULT_AGENTS,
-    models: "models" in o ? list(o.models) : DEFAULT_MODELS,
     tools: list(o.tools),
     attachments: o.attachments !== false,
     placeholder: typeof o.placeholder === "string" ? o.placeholder : "",
@@ -456,4 +456,4 @@ function mb(bytes) {
 }
 
 // Tests use these; magpie never calls them.
-export const _internal = { options, collect, currentImages, dshImageRoute, keepSet, turnStart, placeholder, pathOf, hash, matches, requestBytes, matchesAudio, audioToOmit, audioPlaceholder }
+export const _internal = { options, collect, currentImages, keepSet, turnStart, placeholder, pathOf, hash, requestBytes, matchesAudio, audioToOmit, audioPlaceholder, providerBudget, originHost }

@@ -29,13 +29,18 @@
 
 不用删聊天记录，也不用重新开对话。
 
-## 支持哪些工具
+## 按提供商设置预算
 
-| 工具 | 怎么处理 |
-| --- | --- |
-| **Codex** | 当前轮的参考图和工具图优先保留原图；最近 5 轮的旧图换成预览；更早的图换成文字提示。跨会话派单也按新的一轮处理。 |
-| **DeepSeek Harness** | 通过 Magpie 发出的 Chat Completions 和 Responses 图片请求同样会瘦身，默认使用独立的 8 MB 预算。 |
-| **Devin** | 本插件同时提供 Devin 接入（登录、模型列表、用量、聊天转发），并把旧图存到本机缓存；当前批次和最新 2 张图继续随请求发送。 |
+预算跟着**提供商**走，不跟 agent 走。不管请求是 Codex、DeepSeek Harness 还是别的 agent 发出来的，只要最终走同一个提供商，就用同一份预算。
+
+| 提供商 | 默认预算 | 说明 |
+| --- | --- | --- |
+| `openai` / `codex` | 70 MB | OpenAI 与 ChatGPT 订阅路由 |
+| `devin` | 10 MiB | Devin 服务端只接受 10 MiB 以内的上传 |
+
+`provider_budgets` 的键可以是 `magpie providers` 显示的提供商 id（如 `openai`、`codex`、`devin`），也可以是请求实际去的 origin 主机名（如 `api.openai.com`、`chatgpt.com`）；`default` 是其他提供商的兜底，`0` 表示不限制。
+
+另外，Magpie 插件宿主读一行 hook 回复的上限是 32 MiB，所以异步 hook 处理后的请求按 30 MB 封顶；比这更低的提供商预算（例如 Devin 的 10 MiB）会在路由确定后由 `onProvider` 再收紧。
 
 ## 安装
 
@@ -50,21 +55,37 @@ magpie plugin add github:PigeonAI-Yang/yangmao-magpie-image-slim
 - Windows 独立版 Magpie 没把 `magpie` 加进 PATH 时，把命令换成 Magpie 可执行文件的完整路径。
 - 也可以在 Magpie 的「插件 → 发现 → 非官方」里搜索 **Yangmao · Image Slim**。
 
-装好后打开插件选项，把 `gatewayTimeoutMs` 设为 `15000`，给大批图片多留一点处理时间。默认适用规则是 `codex/*`、`gpt-*`、`chatgpt-*`；如果旧配置里只有 `codex/*`，请改成 `["codex/*", "gpt-*", "chatgpt-*"]`。
+装好后打开插件选项，把 `gatewayTimeoutMs` 设为 `15000`，给大批图片多留一点处理时间。默认预算按提供商配置：`openai` / `codex` 70 MB、`devin` 10 MiB；其他提供商默认不限制，可以在 `provider_budgets` 里补。
 
 ## 怎么用
 
-装好之后照常聊就行。默认整轮预算 **70 MB**，请求达到 **12 MiB** 时开始处理图片；原生 Codex 路由和跨会话派单按 **30 MB** 目标处理。
+装好之后照常聊就行。请求达到 **12 MiB** 时开始处理图片；默认预算是 `openai` / `codex` 70 MB、`devin` 10 MiB。异步 hook 处理后的请求按 30 MB 封顶，更低的提供商预算在路由确定后由 `onProvider` 再收紧。
 
 常用选项（都在 Magpie 的插件选项里改）：
 
 | 选项 | 默认值 | 作用 |
 | --- | --- | --- |
-| `request_budget_bytes` | `70000000` | 整轮 JSON 预算，单位字节 |
+| `provider_budgets` | `{"openai": 70000000, "codex": 70000000, "devin": 10485760}` | 按提供商设置的请求体预算，单位字节 |
 | `trigger_bytes` | `12582912` | 请求超过多大时开始处理图片 |
 | `preview_turns` | `5` | 最近几轮的旧图保留预览 |
 | `python_path` | `python` | 找不到 Python 时，填 Python 可执行文件的完整路径 |
 | `gatewayTimeoutMs` | `15000` | 大批图片的处理时间上限 |
+
+`provider_budgets` 示例：
+
+```json
+{
+  "provider_budgets": {
+    "openai": 70000000,
+    "codex": 70000000,
+    "devin": 10485760,
+    "api.openai.com": 70000000,
+    "default": 0
+  }
+}
+```
+
+键用提供商 id 或 origin 主机名都行；`0` 表示该提供商不设预算。
 
 ### 开启原图恢复（可选）
 
@@ -92,6 +113,8 @@ magpie plugin add github:PigeonAI-Yang/yangmao-magpie-image-slim
 - 更早的图存到本机缓存，请求里只留一句带路径的提示；
 - 缓存满时，先清理 7 天以前、当前请求没在用的旧缓存；空间还不够时，能放进请求的旧图继续发送；
 - 超过 Devin 10 MiB 转发上限、又放不进缓存的旧图，用文字提示代替；当前图仍按原图发送。
+
+Devin 的 10 MiB 也写进了 `provider_budgets.devin`；Devin provider 插件内部还有同样的 `WIRE_LIMIT` 硬闸。
 
 如果之前装过单独的 Devin 插件，按下面三步切换：
 
@@ -134,6 +157,13 @@ magpie plugin use github:PigeonAI-Yang/yangmao-magpie-image-slim devin
 **想临时关掉插件？** 运行 `magpie plugin off yangmao-magpie-image-slim`。
 
 ## 版本更新
+
+**[v0.3.0](https://github.com/PigeonAI-Yang/yangmao-magpie-image-slim/releases/tag/v0.3.0) · 按提供商设置预算**
+
+- 预算不再按 Codex / DeepSeek Harness 等 agent 分，改成按提供商配置的 `provider_budgets`：默认 `openai` / `codex` 70 MB、`devin` 10 MiB，也支持按 origin 主机名匹配。
+- 新增网关中间件 `onProvider`：路由确定后按实际尝试的提供商预算收紧请求；移除 `request_budget_bytes`、`dsh_budget_bytes`、`models` 和 agent 特判。
+- 图片预览与归档仍由异步 hook 完成；Magpie 插件宿主单行 32 MiB 上限保留 30 MB 封顶。
+- 升级提示：旧的 `request_budget_bytes` / `dsh_budget_bytes` 不再使用，请改用 `provider_budgets`。
 
 **[v0.2.0](https://github.com/PigeonAI-Yang/yangmao-magpie-image-slim/releases/tag/v0.2.0) · 整合 Devin 图片缓存**
 

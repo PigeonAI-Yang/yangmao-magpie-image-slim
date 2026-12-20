@@ -1,12 +1,12 @@
 {
   "name": "yangmao-magpie-image-slim",
-  "version": "0.2.0",
-  "description": "Keep image-heavy Codex, DeepSeek Harness, and Devin chats usable with Magpie previews, request budgets, and optional local image caching. Maintained by Yangmao.",
+  "version": "0.3.0",
+  "description": "Keep image-heavy Codex, DeepSeek Harness, and Devin chats usable with Magpie previews, per-provider request budgets, and optional local image caching. Maintained by Yangmao.",
   "type": "module",
   "main": "./devin/index.mjs",
   "exports": "./devin/index.mjs",
   "scripts": {
-    "test": "node --test devin/image-history.test.mjs test/package.test.mjs test/release-notes.test.mjs"
+    "test": "node --test devin/image-history.test.mjs test/package.test.mjs test/provider-budget.test.mjs test/release-notes.test.mjs"
   },
   "files": [
     "image-slim.middleware.js",
@@ -42,20 +42,22 @@
   "magpie": {
     "name": "Yangmao · Image Slim",
     "summary": {
-      "zh": "长对话里的旧图越积越多？它会把旧图换成预览或本地引用，让 Codex、DeepSeek Harness 和 Devin 聊得更久。由羊毛团维护。",
-      "en": "Old images piling up in long chats? This plugin swaps them for previews or local references so Codex, DeepSeek Harness, and Devin keep going. Maintained by Yangmao."
+      "zh": "长对话里的旧图越积越多？它会把旧图换成预览或本地引用，让 Codex、DeepSeek Harness 和 Devin 聊得更久。预算按提供商设置，由羊毛团维护。",
+      "en": "Old images piling up in long chats? This plugin swaps them for previews or local references so Codex, DeepSeek Harness, and Devin keep going. Budgets are set per provider. Maintained by Yangmao."
     },
     "icon": "https://raw.githubusercontent.com/PigeonAI-Yang/yangmao-magpie-image-slim/main/assets/yangmao-symbol.png",
     "middleware": "./image-slim.middleware.js",
     "hooks": "./image-preview.hooks.mjs",
     "options": {
-      "request_budget_bytes": 70000000,
-      "dsh_budget_bytes": 8000000,
+      "provider_budgets": {
+        "openai": 70000000,
+        "codex": 70000000,
+        "devin": 10485760
+      },
       "trigger_bytes": 12582912,
       "preview_turns": 5,
       "gatewayTimeoutMs": 15000,
-      "python_path": "python",
-      "models": ["codex/*", "gpt-*", "chatgpt-*"]
+      "python_path": "python"
     }
   }
 }
