@@ -6,6 +6,8 @@
 
 <p align="center"><strong>Keep long Codex, DeepSeek Harness, and Devin chats fast when old images pile up.</strong></p>
 
+<p align="center">Yangmao covers AI deals, free tools, and money-saving guides. Follow <a href="https://space.bilibili.com/3747586991197374">Bilibili「羊毛团Dibo」</a> and <a href="https://x.com/ymtuanlive">X「@ymtuanlive」</a> for the daily Yangmao Daily.</p>
+
 <p align="center">
   <a href="https://ymtuan.live/"><img src="https://img.shields.io/badge/Website-ymtuan.live-FFD43B?style=flat-square" alt="Yangmao website"></a>
   <a href="https://space.bilibili.com/3747586991197374"><img src="https://img.shields.io/badge/Bilibili-羊毛团Dibo-00A1D6?style=flat-square" alt="Bilibili: 羊毛团Dibo"></a>
@@ -158,6 +160,10 @@ If the old plugin already has a configured `image-history.json`, copy it to `dev
 
 ## Release notes
 
+**[v0.3.1](https://github.com/PigeonAI-Yang/yangmao-magpie-image-slim/releases/tag/v0.3.1) · Clearer intro and follow links**
+
+- Chinese and English READMEs now explain that Yangmao focuses on AI deals, free tools, and money-saving guides, with direct Bilibili, X, and website links for the daily Yangmao Daily.
+
 **[v0.3.0](https://github.com/PigeonAI-Yang/yangmao-magpie-image-slim/releases/tag/v0.3.0) · Per-provider budgets**
 
 - Budgets are no longer split by agents such as Codex or DeepSeek Harness. `provider_budgets` sets them per provider: `openai` / `codex` 70 MB, `devin` 10 MiB by default, with optional origin-host matching.
@@ -178,11 +184,11 @@ If the old plugin already has a configured `image-history.json`, copy it to `dev
 
 ## Follow Yangmao
 
-If this plugin helped you, come say hi:
+Yangmao focuses on **AI deals, free tools, money-saving guides**, and practical tutorials. Follow our channels for the daily **Yangmao Daily**:
 
-- **Website**: [ymtuan.live](https://ymtuan.live/) — AI saving tips, relay comparisons, subscription deals, and useful tools
-- **Bilibili**: [羊毛团Dibo](https://space.bilibili.com/3747586991197374) — Yangmao Daily and tutorial videos
+- **Bilibili**: [羊毛团Dibo](https://space.bilibili.com/3747586991197374) — the daily Yangmao Daily and tutorial videos
 - **X**: [@ymtuanlive](https://x.com/ymtuanlive) — daily AI news, saving tips, and deal alerts
+- **Website**: [ymtuan.live](https://ymtuan.live/) — AI saving tips, relay comparisons, subscription deals, and useful tools
 
 More open-source projects from Yangmao: [OPEN-SOURCE.md](https://github.com/PigeonAI-Yang/yangmao-skill/blob/main/OPEN-SOURCE.md)
 
