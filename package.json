@@ -1,6 +1,6 @@
 {
   "name": "yangmao-magpie-image-slim",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Keep image-heavy Codex, DeepSeek Harness, and Devin chats usable with Magpie previews, per-provider request budgets, and optional local image caching. Maintained by Yangmao.",
   "type": "module",
   "main": "./devin/index.mjs",
